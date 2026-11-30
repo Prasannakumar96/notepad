@@ -1,0 +1,9 @@
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+native/target/
+build-native/
+app/src/main/jniLibs/
+app/src/main/assets/puzzles.db

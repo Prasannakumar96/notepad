@@ -1,0 +1,2 @@
+-keep class app.checkmate.core.NativeCore { *; }
+-keepclasseswithmembernames class * { native <methods>; }
