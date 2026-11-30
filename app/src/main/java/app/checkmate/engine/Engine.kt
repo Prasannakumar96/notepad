@@ -175,6 +175,8 @@ class Engine(private val context: Context) {
                 l == "uciok"
             }
             if (!ok) { lastError = "Engine did not answer"; return@withContext false }
+            File(libDir(), "libnnue_big.so").takeIf { it.exists() }?.let { send("setoption name EvalFile value ${it.absolutePath}") }
+            File(libDir(), "libnnue_small.so").takeIf { it.exists() }?.let { send("setoption name EvalFileSmall value ${it.absolutePath}") }
             send("setoption name Threads value $threads")
             send("setoption name Hash value $hashMb")
             send("isready")

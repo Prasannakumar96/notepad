@@ -44,17 +44,24 @@ get_release() {
   if [ -n "$dot" ]; then cp "$dot" "$JNI/libstockfish_dotprod.so"; fi
 }
 build_source() {
+  # Nets are not embedded; they ship once as libnnue_big.so / libnnue_small.so and are loaded via EvalFile.
   local d="$WORK/Stockfish"
   rm -rf "$d"
   git clone --depth 1 --branch "$SF_TAG" https://github.com/official-stockfish/Stockfish.git "$d"
   export PATH="$TC/bin:$PATH"
-  ( cd "$d/src" && make -j"$(nproc)" build ARCH=armv8 COMP=ndk && "$TC/bin/llvm-strip" stockfish && cp stockfish "$JNI/libstockfish.so" && make clean >/dev/null )
-  ( cd "$d/src" && make -j"$(nproc)" build ARCH=armv8-dotprod COMP=ndk && "$TC/bin/llvm-strip" stockfish && cp stockfish "$JNI/libstockfish_dotprod.so" )
+  local x="-DNNUE_EMBEDDING_OFF"
+  ( cd "$d/src" && make -j"$(nproc)" build ARCH=armv8 COMP=ndk EXTRACXXFLAGS="$x" && "$TC/bin/llvm-strip" stockfish && cp stockfish "$JNI/libstockfish.so" && make clean >/dev/null )
+  ( cd "$d/src" && make -j"$(nproc)" build ARCH=armv8-dotprod COMP=ndk EXTRACXXFLAGS="$x" && "$TC/bin/llvm-strip" stockfish && cp stockfish "$JNI/libstockfish_dotprod.so" )
+  local nets
+  nets=$(grep -oE 'nn-[0-9a-f]+\.nnue' "$d/src/evaluate.h" | sort -u)
+  echo "nets: $nets"
+  local first=1
+  for n in $nets; do
+    if [ $first = 1 ]; then cp "$d/src/$n" "$JNI/libnnue_big.so"; first=0
+    else cp "$d/src/$n" "$JNI/libnnue_small.so"; fi
+  done
 }
-if [ "${SF_FROM_SOURCE:-0}" = "1" ] || ! get_release; then
-  echo "release binaries unavailable -> building from source with the NDK"
-  build_source
-fi
+build_source
 chmod 755 "$JNI"/libstockfish*.so
 file "$JNI"/*.so || true
 ls -la "$JNI"

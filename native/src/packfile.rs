@@ -68,7 +68,11 @@ fn open_source(src: &Path) -> Result<Box<dyn Read>, String> {
     let n = f.read(&mut magic).map_err(|e| e.to_string())?;
     drop(f);
     let f = BufReader::with_capacity(1 << 20, File::open(src).map_err(|e| e.to_string())?);
-    if n == 4 && magic == [0x28, 0xB5, 0x2F, 0xFD] {
+    let zstd_frame = magic == [0x28, 0xB5, 0x2F, 0xFD];
+    // pzstd (used by database.lichess.org) starts with a skippable frame 0x184D2A5?
+    let skippable = magic[1..] == [0x2A, 0x4D, 0x18] && (magic[0] & 0xF0) == 0x50;
+    let by_name = src.extension().map(|e| e == "zst").unwrap_or(false);
+    if n == 4 && (zstd_frame || skippable || by_name) {
         Ok(Box::new(zstd::stream::read::Decoder::with_buffer(f).map_err(|e| e.to_string())?))
     } else {
         Ok(Box::new(f))
@@ -318,7 +322,9 @@ bad01,not a fen,e2e4 e7e5,1500,74,96,600,short,,
         let dir = std::env::temp_dir().join(format!("cm_packfile_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let src = dir.join("p.csv.zst");
-        std::fs::write(&src, zstd::encode_all(CSV.as_bytes(), 3).unwrap()).unwrap();
+        let mut data = vec![0x50, 0x2A, 0x4D, 0x18, 4, 0, 0, 0, 1, 2, 3, 4]; // skippable frame like pzstd
+        data.extend(zstd::encode_all(CSV.as_bytes(), 3).unwrap());
+        std::fs::write(&src, data).unwrap();
         let dst = dir.join("p.pack");
         let n = build(&src, &dst, &BuildOpts { level: 3, ..Default::default() }).unwrap();
         assert_eq!(n, 3);
