@@ -2,7 +2,10 @@ package app.checkmate.ui
 
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -185,9 +188,10 @@ fun PlayerBar(
 
 @Composable
 fun ThinkingDots() {
-    val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "dots").animateFloat(
-        0f, 3f,
-        androidx.compose.animation.core.infiniteRepeatable(tween(900)),
+    val t by rememberInfiniteTransition(label = "dots").animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(tween(900)),
         label = "dots"
     )
     Text(".".repeat(t.toInt() + 1).padEnd(3), color = Palette.TextDim, fontWeight = FontWeight.Bold)
