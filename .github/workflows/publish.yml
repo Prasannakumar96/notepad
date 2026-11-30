@@ -1,0 +1,35 @@
+name: Publish APK release
+
+on:
+  push:
+    branches: [checkmate-apk]
+    paths: [".github/workflows/publish.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Checkmate-APK
+          run-id: 46409535413
+          github-token: ${{ github.token }}
+          path: out
+      - run: |
+          ls -la out
+          mv out/*.apk out/Checkmate.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: checkmate-v1.0.0
+          target_commitish: checkmate-apk
+          name: Checkmate 1.0.0 (Android APK)
+          prerelease: true
+          files: out/Checkmate.apk
+          body: |
+            Offline chess for Android 8.0+ (arm64): Stockfish 19, 5,000,000 built-in puzzles, game review, Puzzle Rush.
+            Tap **Checkmate.apk** below to download, then open it to install.

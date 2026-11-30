@@ -3,6 +3,7 @@ name: Android APK
 on:
   push:
     branches: [main, checkmate-apk]
+    paths-ignore: [".github/workflows/publish.yml"]
   workflow_dispatch:
     inputs:
       stockfish_from_source:
