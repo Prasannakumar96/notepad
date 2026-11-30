@@ -129,7 +129,7 @@ fun HomeScreen(nav: Navigator) {
                 nav.push(Screen.History())
             }
             HomeTile(
-                "Library", if (puzzleCount > 0) "%,d puzzles".format(puzzleCount) else "Puzzle packs", Icons.Filled.LibraryBooks, Color(0xFF3FB6A8),
+                "Library", if (puzzleCount > 0) "%,d puzzles".format(puzzleCount) else "Puzzles", Icons.Filled.LibraryBooks, Color(0xFF3FB6A8),
                 Modifier.weight(1f)
             ) { nav.push(Screen.Library()) }
         }

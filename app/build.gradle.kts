@@ -37,7 +37,8 @@ android {
         // so native libraries must be extracted on install.
         jniLibs { useLegacyPackaging = true }
     }
-    androidResources { noCompress += listOf("db") }
+    // The 5M-puzzle pack is already zstd-compressed and is read in place from the APK.
+    androidResources { noCompress += listOf("pack") }
 }
 
 dependencies {

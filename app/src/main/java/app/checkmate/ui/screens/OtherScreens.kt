@@ -260,115 +260,33 @@ fun SettingsScreen(nav: Navigator) {
 
 @Composable
 fun LibraryScreen(nav: Navigator) {
-    val ctx = LocalContext.current
     val repo = AppGraph.puzzles
-    val scope = rememberCoroutineScope()
     var count by remember { mutableLongStateOf(0L) }
-    var full by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    var progress by remember { mutableLongStateOf(0L) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var popularOnly by remember { mutableStateOf(false) }
-
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        repo.ensureOpen(); count = repo.count; full = repo.usingFullPack
+    var themes by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { repo.ensureOpen(); count = repo.count; themes = repo.themes().size }
     }
-    LaunchedEffect(Unit) { refresh() }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        importing = true; progress = 0; message = null
-        scope.launch {
-            val poll = launch {
-                while (isActive) { progress = NativeCore.importProgress(); delay(300) }
-            }
-            val result = withContext(Dispatchers.IO) {
-                try {
-                    ctx.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                        val path = "/proc/self/fd/${pfd.fd}"
-                        NativeCore.importPack(path, repo.fullFile.absolutePath, if (popularOnly) 80 else -100, false)
-                    } ?: "E\tCould not open the file"
-                } catch (t: Throwable) {
-                    "E\t${t.message}"
-                }
-            }
-            poll.cancel()
-            importing = false
-            val p = result.split('\t')
-            message = if (p[0] == "OK") {
-                AppGraph.sounds.play(Sfx.Correct)
-                "Imported %,d puzzles. They are now used everywhere in the app.".format(p.getOrNull(1)?.toLongOrNull() ?: 0)
-            } else "Import failed: ${p.getOrNull(1)}"
-            withContext(Dispatchers.IO) { repo.open() }
-            refresh()
-        }
-    }
-
     Column(Modifier.fillMaxSize()) {
-        TopBar("Puzzle library", onBack = { if (!importing) nav.pop() })
+        TopBar("Puzzle library", onBack = { nav.pop() })
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Card {
                 Column {
-                    Text(if (full) "Full Lichess pack" else "Built-in pack", color = Palette.TextDim)
+                    Text("Built in • works offline", color = Palette.TextDim)
                     Text("%,d puzzles".format(count), fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
-                    Text("Works offline. Ratings from 400 to 3000+, 60+ themes.", color = Palette.TextDim, fontSize = 13.sp)
+                    Text("$themes themes • ratings from about 400 to 3000+", color = Palette.TextDim, fontSize = 13.sp)
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            Text("Get every Lichess puzzle (≈5.6 million)", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "1. Download lichess_db_puzzle.csv.zst (≈280 MB) once.\n" +
-                    "2. Import it here. The app builds an indexed offline database (about 1 GB; ≈600 MB with “popular only”).\n" +
-                    "3. After that, no internet is ever needed.",
-                color = Palette.TextDim, fontSize = 14.sp
-            )
-            Spacer(Modifier.height(12.dp))
-            SecondaryButton("Open download page", Modifier.fillMaxWidth(), icon = Icons.Filled.Download, enabled = !importing) {
-                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://database.lichess.org/#puzzles")))
-            }
+            Spacer(Modifier.height(16.dp))
+            BigButton("Rated puzzles", Modifier.fillMaxWidth()) { nav.push(Screen.Puzzles(null)) }
             Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Popular puzzles only", fontWeight = FontWeight.SemiBold)
-                    Text("Skips low-rated puzzles; smaller database", color = Palette.TextDim, fontSize = 12.sp)
-                }
-                Switch(
-                    checked = popularOnly, onCheckedChange = { popularOnly = it }, enabled = !importing,
-                    colors = SwitchDefaults.colors(checkedTrackColor = Palette.Green, checkedThumbColor = Color.White)
-                )
-            }
+            SecondaryButton("Browse themes", Modifier.fillMaxWidth()) { nav.push(Screen.Themes()) }
             Spacer(Modifier.height(10.dp))
-            BigButton("Import puzzle file", Modifier.fillMaxWidth(), icon = Icons.Filled.UploadFile, enabled = !importing) {
-                picker.launch(arrayOf("*/*"))
-            }
-            if (importing) {
-                Spacer(Modifier.height(16.dp))
-                Text("Importing… %,d puzzles read".format(progress), fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { (progress / 5_600_000f).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
-                    color = Palette.Green, trackColor = Palette.SurfaceHigher
-                )
-                Spacer(Modifier.height(8.dp))
-                TextButton(onClick = { NativeCore.cancelImport() }) { Text("Cancel", color = Palette.Red) }
-                Text("Keep the app open. This takes a few minutes on most phones.", color = Palette.TextDim, fontSize = 12.sp)
-            }
-            message?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(it, color = if (it.startsWith("Import failed")) Palette.Red else Palette.Green, fontWeight = FontWeight.Bold)
-            }
-            if (full && !importing) {
-                Spacer(Modifier.height(20.dp))
-                TextButton(onClick = {
-                    scope.launch { withContext(Dispatchers.IO) { repo.deleteFullPack() }; refresh() }
-                }) { Text("Remove full pack and use built-in puzzles", color = Palette.Red) }
-            }
-            Spacer(Modifier.height(24.dp))
+            SecondaryButton("Puzzle Rush", Modifier.fillMaxWidth()) { nav.push(Screen.RushMenu()) }
+            Spacer(Modifier.height(20.dp))
             Text(
-                "Also accepts the uncompressed .csv, or any CSV with the Lichess columns (PuzzleId, FEN, Moves, Rating, Themes…).",
-                color = Palette.TextDim, fontSize = 12.sp
+                "Puzzles come from the Lichess puzzle database (CC0). They are stored compressed inside the app " +
+                    "and read directly from it, so nothing is downloaded or copied.",
+                color = Palette.TextDim, fontSize = 13.sp
             )
             Spacer(Modifier.height(24.dp))
         }

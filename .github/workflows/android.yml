@@ -52,6 +52,12 @@ jobs:
           path: build-native/lichess_db_puzzle.csv.zst
           key: lichess-puzzles-v1
 
+      - name: Cache built puzzle pack
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/puzzles.pack
+          key: puzzle-pack-${{ hashFiles('native/src/packfile.rs', 'native/src/rules.rs') }}
+
       - name: Build native libraries, Stockfish 19 and puzzle pack
         run: |
           sudo apt-get install -y zstd file > /dev/null
@@ -62,15 +68,14 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Build APKs
-        run: gradle --no-daemon --stacktrace :app:assembleRelease :app:assembleDebug
+        run: gradle --no-daemon --stacktrace :app:assembleRelease
 
       - name: Collect APKs
         run: |
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/Checkmate-${{ github.run_number }}.apk
-          cp app/build/outputs/apk/debug/app-debug.apk out/Checkmate-${{ github.run_number }}-debug.apk
           ls -la out
-          unzip -l out/Checkmate-${{ github.run_number }}.apk | grep -E "\.so|puzzles.db"
+          unzip -lv out/Checkmate-${{ github.run_number }}.apk | grep -E "\.so|puzzles.pack"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -87,4 +92,4 @@ jobs:
           files: out/Checkmate-${{ github.run_number }}.apk
           body: |
             Offline chess for Android (arm64). Install `Checkmate-${{ github.run_number }}.apk` on Android 8.0+.
-            Stockfish 19, bundled puzzle pack, game review, Puzzle Rush.
+            Stockfish 19, ~5 million built-in puzzles, game review, Puzzle Rush. Fully offline.

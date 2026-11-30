@@ -11,7 +11,7 @@ A fully offline chess trainer: play Stockfish 19, review your games with accurac
 | Play computer | 9 bots from ~400 to full-strength Stockfish 19, custom Elo slider (1320–3190), clocks (bullet to classical, increments), takebacks, hints, resign, auto-saved games |
 | Game review | Accuracy for both sides, Brilliant / Great / Best / Excellent / Good / Inaccuracy / Mistake / Miss / Blunder, badges on the board, best-move arrows, eval graph, coach line |
 | Analysis | Eval bar, Stockfish MultiPV 3 with infinite search, variations, PGN/FEN import (paste or file), copy PGN |
-| Puzzles | Rated puzzles (your own Elo), hints, solution, 60+ themes, ~50k bundled puzzles; import the full Lichess database (~5.6M) on device |
+| Puzzles | ~5 million built-in Lichess puzzles, rated puzzles (your own Elo), hints, solution, 60+ themes |
 | Puzzle Rush | 3 min, 5 min, Survival; 3 strikes; difficulty ramps up |
 | Feel | Drag or tap to move, slide animations, legal-move dots, check glow, promotion picker, 12 boards, 8 piece sets, original synthesized sounds, haptics |
 
@@ -24,20 +24,20 @@ Local build (Linux):
 ```bash
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018
 rustup target add aarch64-linux-android
-bash tools/build-native.sh          # Rust .so, Stockfish 19, bundled puzzles.db
+bash tools/build-native.sh          # Rust .so, Stockfish 19, puzzles.pack (5M puzzles)
 gradle :app:assembleRelease          # app/build/outputs/apk/release/app-release.apk
 ```
 
 `build-native.sh` uses the official Stockfish 19 Android binaries when available and otherwise compiles `sf_19` with the NDK (`SF_FROM_SOURCE=1` to force it).
 
-### Full puzzle database
+### Built-in puzzles
 
-The bundled pack is a rating-stratified sample of popular Lichess puzzles. For all of them: download `lichess_db_puzzle.csv.zst` from database.lichess.org on the phone, then **Library → Import puzzle file**. The Rust importer streams the zstd file and builds an indexed SQLite pack (`(band, r)` index for O(log n) random lookup by rating).
+`puzzle-pack` (Rust) turns `lichess_db_puzzle.csv.zst` into `puzzles.pack`: up to 5,000,000 puzzles (most played first), grouped by 50-point rating band, shuffled, and stored as zstd-19 chunks of 1024 with a per-chunk theme bitmask. The app reads it in place from the APK (stored uncompressed), decompressing one chunk per lookup, so no extra storage is used.
 
 ## Project layout
 
 ```
-native/                Rust crate checkmate_core (rules.rs, review.rs, pack.rs, jni_api.rs, bin/puzzle-pack.rs)
+native/                Rust crate checkmate_core (rules.rs, review.rs, packfile.rs, jni_api.rs, bin/puzzle-pack.rs)
 app/src/main/java/app/checkmate/
   core/                NativeCore (JNI), Chess model (FEN, plies, game line, PGN export)
   engine/              Stockfish UCI process, bots

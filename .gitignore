@@ -6,4 +6,4 @@ local.properties
 native/target/
 build-native/
 app/src/main/jniLibs/
-app/src/main/assets/puzzles.db
+app/src/main/assets/puzzles.pack

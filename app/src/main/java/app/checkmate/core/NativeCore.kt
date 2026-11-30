@@ -18,7 +18,6 @@ object NativeCore {
     external fun review(input: String): String
     /** 0 ongoing, 1 checkmate, 2 stalemate, 3 insufficient material, -1 invalid. */
     external fun status(fen: String): Int
-    external fun importPack(src: String, dst: String, minPopularity: Int, validate: Boolean): String
-    external fun importProgress(): Long
-    external fun cancelImport()
+    /** Decompresses one chunk of the built-in puzzle pack. */
+    external fun decodeChunk(data: ByteArray): String
 }

@@ -3,13 +3,13 @@
 #   app/src/main/jniLibs/arm64-v8a/libcheckmate_core.so    (Rust core, JNI)
 #   app/src/main/jniLibs/arm64-v8a/libstockfish.so         (Stockfish 19, armv8)
 #   app/src/main/jniLibs/arm64-v8a/libstockfish_dotprod.so (Stockfish 19, armv8.2 dotprod)
-#   app/src/main/assets/puzzles.db                         (bundled puzzle pack)
+#   app/src/main/assets/puzzles.pack                       (built-in pack, up to 5M Lichess puzzles)
 # Requires: ANDROID_NDK_HOME, Rust (with aarch64-linux-android target), curl, zstd, gh (optional).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 API=26
 SF_TAG="${SF_TAG:-sf_19}"
-PER_BAND="${PER_BAND:-1200}"
+MAX_PUZZLES="${MAX_PUZZLES:-5000000}"
 JNI="$ROOT/app/src/main/jniLibs/arm64-v8a"
 ASSETS="$ROOT/app/src/main/assets"
 WORK="${WORK:-$ROOT/build-native}"
@@ -60,15 +60,14 @@ file "$JNI"/*.so || true
 ls -la "$JNI"
 
 echo "==> Puzzle pack"
-if [ ! -s "$ASSETS/puzzles.db" ] || [ "${REBUILD_PUZZLES:-0}" = "1" ]; then
+if [ ! -s "$ASSETS/puzzles.pack" ] || [ "${REBUILD_PUZZLES:-0}" = "1" ]; then
   SRC="$WORK/lichess_db_puzzle.csv.zst"
   if [ ! -s "$SRC" ]; then
     curl -fL --retry 3 -o "$SRC" https://database.lichess.org/lichess_db_puzzle.csv.zst
   fi
   ( cd "$ROOT/native" && cargo build --release --bin puzzle-pack )
-  rm -f "$ASSETS/puzzles.db"
-  "$ROOT/native/target/release/puzzle-pack" "$SRC" "$ASSETS/puzzles.db" \
-     --per-band "$PER_BAND" --min-popularity 80 --min-plays 200 --validate
+  rm -f "$ASSETS/puzzles.pack"
+  "$ROOT/native/target/release/puzzle-pack" "$SRC" "$ASSETS/puzzles.pack" --max "$MAX_PUZZLES" --level 19
 fi
 ls -la "$ASSETS"
 echo "done"

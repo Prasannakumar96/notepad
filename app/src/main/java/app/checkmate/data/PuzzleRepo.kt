@@ -1,9 +1,14 @@
 package app.checkmate.data
 
 import android.content.Context
-import android.database.sqlite.SQLiteDatabase
+import android.content.res.AssetFileDescriptor
 import android.util.Log
-import java.io.File
+import android.util.LruCache
+import app.checkmate.core.NativeCore
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import kotlin.random.Random
 
 data class Puzzle(
@@ -13,120 +18,153 @@ data class Puzzle(
     val moves: List<String>,
     val rating: Int,
     val themes: List<String>,
-    val opening: String,
-    val plays: Int,
 )
 
 data class ThemeCount(val theme: String, val count: Int)
 
 /**
- * Offline puzzle storage. Ships with a bundled pack (assets/puzzles.db). A full Lichess pack can be
- * imported on the device; when present it is used instead.
+ * Built-in puzzle pack (assets/puzzles.pack, stored uncompressed in the APK and read in place).
+ * See native/src/packfile.rs for the format.
  */
 class PuzzleRepo(private val context: Context) {
-    private val dir = File(context.filesDir, "puzzles").apply { mkdirs() }
-    val bundledFile = File(dir, "bundled.db")
-    val fullFile = File(dir, "full.db")
-    private var db: SQLiteDatabase? = null
+    private var afd: AssetFileDescriptor? = null
+    private var channel: FileChannel? = null
+    private var base = 0L
+
     var count: Long = 0; private set
-    var usingFullPack = false; private set
+    private var themeNames: List<String> = emptyList()
+    private var themeCounts: List<Int> = emptyList()
+    private var offsets = LongArray(0)
+    private var clens = IntArray(0)
+    private var bands = IntArray(0)
+    private var maskLo = LongArray(0)
+    private var maskHi = LongArray(0)
+
+    private class Row(val pid: String, val fen: String, val moves: String, val rating: Int, val themes: IntArray)
+    private val cache = LruCache<Int, List<Row>>(12)
+
+    val isOpen: Boolean get() = channel != null
 
     @Synchronized
-    fun ensureOpen() { if (db == null) open() }
+    fun ensureOpen() { if (channel == null) open() }
 
     @Synchronized
     fun open() {
-        db?.close()
-        db = null
-        ensureBundled()
-        val file = when {
-            fullFile.exists() && fullFile.length() > 0 -> fullFile.also { usingFullPack = true }
-            else -> bundledFile.also { usingFullPack = false }
-        }
-        if (!file.exists()) { count = 0; return }
         try {
-            val d = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS)
-            db = d
-            count = d.rawQuery("SELECT v FROM meta WHERE k='count'", null).use { c ->
-                if (c.moveToFirst()) c.getString(0).toLongOrNull() ?: 0 else 0
+            val fd = context.assets.openFd("puzzles.pack")
+            val ch = FileInputStream(fd.fileDescriptor).channel
+            afd = fd; channel = ch; base = fd.startOffset
+
+            val header = read(0, 40)
+            val magic = ByteArray(8).also { header.get(it) }
+            if (String(magic) != "CMPACK01") error("bad puzzle pack")
+            count = header.long
+            val nchunks = header.int
+            val nthemes = header.int
+            val indexOffset = header.long
+            val themesOffset = header.long
+
+            val tb = read(themesOffset, (indexOffset - themesOffset).toInt())
+            val names = ArrayList<String>(nthemes)
+            val counts = ArrayList<Int>(nthemes)
+            repeat(nthemes) {
+                val len = tb.get().toInt() and 0xFF
+                val b = ByteArray(len).also { tb.get(it) }
+                names.add(String(b)); counts.add(tb.int)
+            }
+            themeNames = names; themeCounts = counts
+
+            val ib = read(indexOffset, nchunks * 36)
+            offsets = LongArray(nchunks); clens = IntArray(nchunks); bands = IntArray(nchunks)
+            maskLo = LongArray(nchunks); maskHi = LongArray(nchunks)
+            for (i in 0 until nchunks) {
+                offsets[i] = ib.long
+                clens[i] = ib.int
+                ib.int // n
+                bands[i] = ib.short.toInt() and 0xFFFF
+                ib.short
+                maskLo[i] = ib.long
+                maskHi[i] = ib.long
             }
         } catch (t: Throwable) {
-            Log.e("PuzzleRepo", "open failed", t)
-            if (file == fullFile) { fullFile.delete(); open() }
+            Log.e("PuzzleRepo", "cannot open puzzle pack", t)
+            channel = null; count = 0
         }
     }
 
-    private fun ensureBundled() {
-        val versionFile = File(dir, "bundled.version")
-        val want = try {
-            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime.toString()
-        } catch (_: Throwable) { "0" }
-        if (bundledFile.exists() && versionFile.exists() && versionFile.readText() == want) return
-        try {
-            context.assets.open("puzzles.db").use { input ->
-                val tmp = File(dir, "bundled.tmp")
-                tmp.outputStream().use { input.copyTo(it, 1 shl 16) }
-                tmp.renameTo(bundledFile)
-            }
-            versionFile.writeText(want)
-        } catch (t: Throwable) {
-            Log.w("PuzzleRepo", "no bundled puzzles", t)
+    private fun read(offset: Long, len: Int): ByteBuffer {
+        val ch = channel ?: error("closed")
+        val buf = ByteBuffer.allocate(len).order(ByteOrder.LITTLE_ENDIAN)
+        var pos = base + offset
+        while (buf.hasRemaining()) {
+            val n = ch.read(buf, pos)
+            if (n <= 0) break
+            pos += n
         }
+        buf.flip()
+        return buf
     }
 
-    fun deleteFullPack() {
-        db?.close(); db = null
-        fullFile.delete()
-        open()
+    private fun chunk(i: Int): List<Row> {
+        cache.get(i)?.let { return it }
+        val bytes = read(offsets[i], clens[i]).array()
+        val text = NativeCore.decodeChunk(bytes)
+        val rows = text.split('\n').mapNotNull { line ->
+            val f = line.split('\t')
+            if (f.size < 5) null else Row(
+                f[0], f[1], f[2], f[3].toIntOrNull() ?: 1500,
+                if (f[4].isBlank()) IntArray(0) else f[4].split(' ').mapNotNull { it.toIntOrNull() }.toIntArray()
+            )
+        }
+        cache.put(i, rows)
+        return rows
+    }
+
+    private fun chunkHasTheme(i: Int, t: Int): Boolean = when {
+        t < 64 -> (maskLo[i] ushr t) and 1L == 1L
+        t < 128 -> (maskHi[i] ushr (t - 64)) and 1L == 1L
+        else -> true
     }
 
     @Synchronized
-    fun themes(): List<ThemeCount> {
-        val d = db ?: return emptyList()
-        return d.rawQuery("SELECT theme, n FROM themes ORDER BY n DESC", null).use { c ->
-            buildList { while (c.moveToNext()) add(ThemeCount(c.getString(0), c.getInt(1))) }
-        }
-    }
+    fun themes(): List<ThemeCount> =
+        themeNames.indices.map { ThemeCount(themeNames[it], themeCounts[it]) }.sortedByDescending { it.count }
 
-    /**
-     * A random puzzle with rating in [min, max], optionally with a theme. [exclude] avoids repeats.
-     */
+    /** A random puzzle rated within [min, max] (widened if needed), optionally of one theme. */
     @Synchronized
     fun random(min: Int, max: Int, theme: String? = null, exclude: Set<Long> = emptySet()): Puzzle? {
-        val d = db ?: return null
-        val loBand = (min / 50).coerceAtLeast(0)
-        val hiBand = (max / 50).coerceAtLeast(loBand)
-        val bands = (loBand..hiBand).shuffled().toMutableList()
-        // widen the search if the window is empty
-        for (extra in 1..12) { bands.add(loBand - extra); bands.add(hiBand + extra) }
-        for (band in bands) {
-            if (band < 0) continue
-            repeat(3) {
-                val r = Random.nextLong(0, 1L shl 31)
-                val p = query(d, band, r, theme) ?: query(d, band, 0, theme)
-                if (p != null && p.id !in exclude) return p
+        if (channel == null) return null
+        val tid = theme?.let { themeNames.indexOf(it) }?.takeIf { it >= 0 }
+        if (theme != null && tid == null) return null
+        for (widen in 0..12) {
+            val lo = (min - widen * 50) / 50
+            val hi = (max + widen * 50) / 50
+            val candidates = bands.indices.filter { bands[it] in lo..hi && (tid == null || chunkHasTheme(it, tid)) }
+            if (candidates.isEmpty()) continue
+            repeat(6) {
+                val c = candidates[Random.nextInt(candidates.size)]
+                val rows = chunk(c)
+                val ok = rows.indices.filter { i ->
+                    val r = rows[i]
+                    (tid == null || tid in r.themes) &&
+                        (widen > 0 || r.rating in min..max) &&
+                        ((c.toLong() shl 16) or i.toLong()) !in exclude
+                }
+                if (ok.isNotEmpty()) {
+                    val i = ok[Random.nextInt(ok.size)]
+                    val r = rows[i]
+                    return Puzzle(
+                        id = (c.toLong() shl 16) or i.toLong(),
+                        pid = r.pid,
+                        fen = r.fen,
+                        moves = r.moves.split(' ').filter { it.isNotEmpty() },
+                        rating = r.rating,
+                        themes = r.themes.map { themeNames.getOrElse(it) { "" } }.filter { it.isNotEmpty() },
+                    )
+                }
             }
         }
         return null
-    }
-
-    private fun query(d: SQLiteDatabase, band: Int, r: Long, theme: String?): Puzzle? {
-        val sql = StringBuilder("SELECT id,pid,fen,moves,rating,themes,opening,plays FROM puzzles WHERE band=? AND r>=?")
-        val args = arrayListOf(band.toString(), r.toString())
-        if (theme != null) { sql.append(" AND themes LIKE ?"); args.add("% $theme %") }
-        sql.append(" ORDER BY r LIMIT 1")
-        return d.rawQuery(sql.toString(), args.toTypedArray()).use { c ->
-            if (!c.moveToFirst()) null else Puzzle(
-                id = c.getLong(0),
-                pid = c.getString(1),
-                fen = c.getString(2),
-                moves = c.getString(3).trim().split(' ').filter { it.isNotEmpty() },
-                rating = c.getInt(4),
-                themes = c.getString(5).trim().split(' ').filter { it.isNotEmpty() },
-                opening = c.getString(6) ?: "",
-                plays = c.getInt(7),
-            )
-        }
     }
 
     companion object {

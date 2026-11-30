@@ -1,6 +1,6 @@
 //! checkmate_core — native chess core for the Checkmate Android app.
 
-pub mod pack;
+pub mod packfile;
 pub mod review;
 pub mod rules;
 
